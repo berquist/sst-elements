@@ -3,6 +3,9 @@
 from sst_unittest import *
 from sst_unittest_support import *
 from sst_unittest_parameterized import parameterized
+import contextlib
+import fcntl
+import os
 import subprocess
 
 module_init = 0
@@ -174,6 +177,21 @@ class testcase_vanadis(SSTTestCase):
 
 #####
 
+    @contextlib.contextmanager
+    def _host_tmp_lock(self, elffile):
+        # openat creates and unlinks /tmp/openat.test, which every ISA
+        # variant and every concurrent test run on the host shares, so only
+        # one of them may run at a time.  The lock is per user: with
+        # fs.protected_regular, open() with O_CREAT fails on a file of
+        # another user in /tmp.
+        if elffile != "openat":
+            yield
+            return
+        lockfile = "/tmp/sst-vanadis-openat-{0}.lock".format(os.getuid())
+        with open(lockfile, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
     def vanadis_test_template(self, testnum, testname, sdlfile, elftestdir, elffile, isa, numCores, numHwThreads, tlbconfig, goldfiledir, testtimeout=120):
         # Get the path to the test files
         test_path = self.get_testsuite_dir()
@@ -208,7 +226,8 @@ class testcase_vanadis(SSTTestCase):
         testfile_exists = os.path.exists(testfilepath) and os.path.isfile(testfilepath)
         self.assertTrue(testfile_exists, "Vanadis test {0} does not exist".format(testfilepath))
 
-        oscmd = self.run_sst(sdlfile, sst_outfile, sst_errfile, other_args=args, mpi_out_files=mpioutfiles, set_cwd=outdir, timeout_sec=testtimeout)
+        with self._host_tmp_lock(elffile):
+            oscmd = self.run_sst(sdlfile, sst_outfile, sst_errfile, other_args=args, mpi_out_files=mpioutfiles, set_cwd=outdir, timeout_sec=testtimeout)
 
         # Perform the tests
         # Verify that the errfile from SST is empty
